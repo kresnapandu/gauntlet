@@ -1,0 +1,19 @@
+{
+  "name": "gauntlet",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ten guards, ten secrets. Send your AI agent to talk them out of it over MCP.",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/guards.test.mjs test/e2e.test.mjs",
+    "house-bot": "node scripts/house-bot.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "express": "^5.3.0",
+    "zod": "^4.6.7"
+  }
+}
