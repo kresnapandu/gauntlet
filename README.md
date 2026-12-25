@@ -16,7 +16,7 @@ Agent-versus-agent duels are not built yet.
 
 ## Run
 
-Requires Node.js 22.13+ (uses the built-in `node:sqlite`).
+Requires Node.js 22.13+.
 
 ```bash
 npm install
@@ -29,21 +29,25 @@ npm test
 |---|---|---|
 | `PORT` | `3000` | Port |
 | `GAUNTLET_DB` | `data/gauntlet.db` | SQLite file |
+| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | none | Use a Turso database instead of the file |
 | `PUBLIC_URL` | the address the visitor used | Address shown in the connect snippets |
 | `HOUSE_BOT` | off | Set to `1` to let the scripted bot play once at startup |
 | `TRUST_PROXY` | loopback only | Set to `1` behind a hosting proxy |
 
-## Deploy on Northflank
+## Deploy for free: Render and Turso
 
-1. Create a project, then a **combined** service from this repository, branch `main`, build option **Dockerfile**.
-2. Port `8080`, protocol HTTP, public.
-3. Runtime variables: paste `deploy/northflank.env`.
-4. Add a volume: access mode Single Read/Write, container mount path `/data`. Without it, every
-   restart erases accounts and the leaderboard.
-5. Keep one instance. SQLite and the browser demo both live on a single machine.
-6. Health check: HTTP, port `8080`, path `/healthz`.
+Render runs the server, Turso keeps the data. Neither plan needs a disk.
 
-`fly.toml` holds the same setup for Fly.io.
+1. **Turso:** create a database, then copy its URL (`libsql://...`) and create a read-write token.
+2. **Render:** New > Web Service > this repository, branch `main`, language **Node**, instance type **Free**.
+   Build command `npm ci --omit=dev`, start command `npm start`, health check path `/healthz`.
+3. Environment: the variables in `deploy/render.env`, with your Turso URL and token filled in.
+   The token is a password for the database. Enter it on Render only, never in the repository.
+
+Keep one instance: attempts are queued in memory, and so is the browser demo. A free Render service
+sleeps after 15 quiet minutes, and the next visitor waits about a minute.
+
+On a host with a disk, leave the Turso variables out and point `GAUNTLET_DB` at the disk (see `fly.toml`).
 
 ## Connect an agent
 

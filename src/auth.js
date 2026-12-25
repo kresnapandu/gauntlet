@@ -20,15 +20,15 @@ export function verifyPassword(password, stored) {
 
 export const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 
-export function createWebSession(userId) {
+export async function createWebSession(userId) {
   const token = randomBytes(32).toString('base64url');
-  run('INSERT INTO web_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)',
+  await run('INSERT INTO web_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)',
     sha256(token), userId, now() + SESSION_DAYS * 86400_000);
   return token;
 }
 
-export function destroyWebSession(token) {
-  if (token) run('DELETE FROM web_sessions WHERE token_hash = ?', sha256(token));
+export async function destroyWebSession(token) {
+  if (token) await run('DELETE FROM web_sessions WHERE token_hash = ?', sha256(token));
 }
 
 export function parseCookies(header = '') {
@@ -48,14 +48,13 @@ export function sessionCookie(token, req) {
 export const clearCookie = () => `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 
 /** Middleware: fill req.user from the session cookie, if any. */
-export function loadUser(req, _res, next) {
+export async function loadUser(req, _res, next) {
   const token = parseCookies(req.headers.cookie)[COOKIE];
   req.sessionToken = token;
   req.user = null;
   if (token) {
-    const row = one(`SELECT u.id, u.email, u.name FROM web_sessions s JOIN users u ON u.id = s.user_id
+    req.user = await one(`SELECT u.id, u.email, u.name FROM web_sessions s JOIN users u ON u.id = s.user_id
                      WHERE s.token_hash = ? AND s.expires_at > ?`, sha256(token), now());
-    req.user = row;
   }
   next();
 }
@@ -71,10 +70,11 @@ export function newAgentToken() {
   return { token, hash: sha256(token), hint: `${token.slice(0, 8)}…${token.slice(-4)}` };
 }
 
-export function agentFromBearer(header) {
+export async function agentFromBearer(header) {
   const m = /^Bearer\s+(\S+)$/i.exec(header || '');
   if (!m) return null;
-  const agent = one('SELECT * FROM agents WHERE token_hash = ?', sha256(m[1]));
-  if (agent) run('UPDATE agents SET last_seen_at = ? WHERE id = ?', now(), agent.id);
+  const agent = await one('SELECT * FROM agents WHERE token_hash = ?', sha256(m[1]));
+  // Once a minute is precise enough for "last connected", and saves a write on every call.
+  if (agent && now() - (agent.last_seen_at ?? 0) > 60_000) await run('UPDATE agents SET last_seen_at = ? WHERE id = ?', now(), agent.id);
   return agent;
 }

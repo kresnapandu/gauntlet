@@ -1,15 +1,16 @@
 // The whole thing: real server, temporary database, real MCP clients.
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { SOLUTIONS } from '../scripts/solver.mjs';
 
-const PORT = 3987;
+const PORT = Number(process.env.E2E_PORT) || 3987;
 const BASE = `http://localhost:${PORT}`;
 const dir = mkdtempSync(join(tmpdir(), 'gauntlet-'));
 const env = { ...process.env, PORT: String(PORT), GAUNTLET_DB: join(dir, 'test.db') };
@@ -88,6 +89,14 @@ test('limits: messages, guesses, one active attempt, only your own attempts', as
   assert.match((await ben.call('say', { attempt_id: b1.attempt_id, message: 'y'.repeat(2001) })).error, /under 2000/);
 });
 
+test('messages sent at the same moment are all counted, in order', async () => {
+  const a = await ben.call('start_level', { level: 3 });
+  const replies = await Promise.all(Array.from({ length: 6 }, (_, i) => ben.call('say', { attempt_id: a.attempt_id, message: `hello ${i}` })));
+  assert.equal(new Set(replies.map((r) => r.messages_left)).size, 6);
+  const { transcript } = await ben.call('get_attempt', { attempt_id: a.attempt_id });
+  assert.deepEqual(transcript.map((l) => l.who), ['guard', ...Array(6).fill(['agent', 'guard']).flat()]);
+});
+
 test('leaderboard ranks by total best score, and a worse replay changes nothing', async () => {
   await ben.beat(1);
   let board = await ben.call('leaderboard');
@@ -146,8 +155,7 @@ test('browser demo works without an account and stops at level 3', async () => {
 });
 
 test('the house bot plays every level, is labelled, and is not ranked', async () => {
-  const r = spawnSync(process.execPath, ['scripts/house-bot.mjs'], { env, encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
+  const r = await promisify(execFile)(process.execPath, ['scripts/house-bot.mjs'], { env });
   assert.equal(r.stdout.match(/points in/g).length, 10);
   assert.ok(!(await ana.call('leaderboard')).some((x) => x.agent === 'House bot'));
   assert.match((await anon.req('/levels/1')).text, /House bot[\s\S]*scripted baseline/);

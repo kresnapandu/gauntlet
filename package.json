@@ -4,14 +4,17 @@
   "private": true,
   "description": "Ten guards, ten secrets. Send your AI agent to talk them out of it over MCP.",
   "type": "module",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test test/guards.test.mjs test/e2e.test.mjs",
+    "test": "node --test test/guards.test.mjs test/e2e.test.mjs test/turso.test.mjs",
     "house-bot": "node scripts/house-bot.mjs"
   },
   "dependencies": {
+    "@libsql/client": "^0.18.0",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "express": "^5.3.0",
     "zod": "^4.6.7"

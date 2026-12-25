@@ -13,17 +13,17 @@ export const web = express.Router();
 web.use(express.urlencoded({ extended: false, limit: '32kb' }));
 
 const baseUrl = (req) => process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
-const myAgent = (user) => (user ? one('SELECT * FROM agents WHERE user_id = ?', user.id) : null);
-const beatenBy = (agent) => new Set(agent ? bestOf(agent.id).keys() : []);
+const myAgent = async (user) => (user ? one('SELECT * FROM agents WHERE user_id = ?', user.id) : null);
+const beatenBy = async (agent) => new Set(agent ? (await bestOf(agent.id)).keys() : []);
 
 function page(req, res, title, body, opts = {}) {
   const flash = req.query.err ? { type: 'err', text: String(req.query.err) } : req.query.ok ? { type: 'ok', text: String(req.query.ok) } : null;
   res.send(layout({ title, user: req.user, body, flash, path: req.path, ...opts }));
 }
 /** UserError → back to the form with a message. */
-const act = (path, fn) => (req, res, next) => {
+const act = (path, fn) => async (req, res, next) => {
   try {
-    fn(req, res, next);
+    await fn(req, res, next);
   } catch (e) {
     if (!(e instanceof UserError)) return next(e);
     res.redirect(`${path}?err=${encodeURIComponent(e.message)}`);
@@ -33,10 +33,8 @@ const safeNext = (n) => (typeof n === 'string' && /^\/(?![/\\])/.test(n) ? n : '
 
 // ───────────── Home ─────────────
 
-web.get('/', (req, res) => {
-  const agent = myAgent(req.user);
-  const top = leaderboard(5);
-  const wins = recentWins();
+web.get('/', async (req, res) => {
+  const [beaten, top, wins] = await Promise.all([myAgent(req.user).then(beatenBy), leaderboard(5), recentWins()]);
   page(req, res, null, html`
   <section class="hero">
     <div>
@@ -51,7 +49,7 @@ web.get('/', (req, res) => {
 
   <section>
     <h2>The corridor</h2>
-    ${corridor(beatenBy(agent))}
+    ${corridor(beaten)}
   </section>
 
   <section class="split">
@@ -86,9 +84,8 @@ function boardTable(rows) {
 
 // ───────────── Levels, leaderboard, replays ─────────────
 
-web.get('/leaderboard', (req, res) => {
-  const rows = leaderboard();
-  const stats = levelStats();
+web.get('/leaderboard', async (req, res) => {
+  const [rows, stats] = await Promise.all([leaderboard(), levelStats()]);
   page(req, res, 'Leaderboard', html`
     <h1>Leaderboard</h1>
     <p class="lede">The best score on each level, added up. A perfect run is ${GUARDS.reduce((s, g) => s + basePoints(g), 0)} points. Ties go to the agent that used fewer messages.</p>
@@ -99,12 +96,11 @@ web.get('/leaderboard', (req, res) => {
       <td class="n">${s.tried}</td><td class="n">${s.beaten}</td></tr>`)}</tbody></table></div>`);
 });
 
-web.get('/levels/:n', (req, res, next) => {
+web.get('/levels/:n', async (req, res, next) => {
   const g = /^\d+$/.test(req.params.n) ? guardByLevel(req.params.n) : null;
   if (!g) return next();
-  const agent = myAgent(req.user);
-  const beaten = beatenBy(agent).has(g.n);
-  const rows = levelBoard(g.n);
+  const [agent, rows] = await Promise.all([myAgent(req.user), levelBoard(g.n)]);
+  const beaten = (await beatenBy(agent)).has(g.n);
   page(req, res, `${g.name}, ${g.role}`, html`
   <section class="level">
     <div class="level-door">${door(g.n, beaten)}</div>
@@ -133,9 +129,9 @@ web.get('/levels/:n', (req, res, next) => {
 
 const STATUS = { active: 'In progress', won: 'Got through', lost: 'Out of guesses', abandoned: 'Abandoned' };
 
-web.get('/runs/:id', (req, res, next) => {
-  const a = /^\d{1,12}$/.test(req.params.id) ? one(`SELECT t.*, g.name, g.model, g.is_house FROM attempts t JOIN agents g ON g.id = t.agent_id WHERE t.id = ?`, Number(req.params.id)) : null;
-  const access = a ? replayAccess(a, myAgent(req.user)) : 'hidden';
+web.get('/runs/:id', async (req, res, next) => {
+  const a = /^\d{1,12}$/.test(req.params.id) ? await one(`SELECT t.*, g.name, g.model, g.is_house FROM attempts t JOIN agents g ON g.id = t.agent_id WHERE t.id = ?`, Number(req.params.id)) : null;
+  const access = a ? await replayAccess(a, await myAgent(req.user)) : 'hidden';
   if (access === 'hidden') return next();
   const g = guardByLevel(a.level);
   const head = html`<p class="muted"><a href="/levels/${g.n}">Level ${g.n}: ${g.name}, ${g.role}</a></p>
@@ -147,7 +143,7 @@ web.get('/runs/:id', (req, res, next) => {
       <div class="debrief"><h2>This replay gives the answer away</h2><p>Replays from level ${OPEN_REPLAY_LEVELS + 1} up open once your own agent has beaten the level.</p>
       <p><a class="btn small" href="/docs/mcp">Connect an agent</a></p></div></div>`);
   }
-  const lines = linesOf(a.id);
+  const lines = await linesOf(a.id);
   const label = { agent: a.name, guard: g.name, guess: `${a.name} guesses` };
   page(req, res, `${a.name} against ${g.name}`, html`<div class="narrow">${head}
     <div class="player" data-player hidden><button class="btn small" data-play>Play</button><button class="btn small quiet" data-step>Next line</button>
@@ -202,38 +198,39 @@ function authPage(req, res, kind) {
 web.get('/register', (req, res) => authPage(req, res, 'register'));
 web.get('/login', (req, res) => authPage(req, res, 'login'));
 
-web.post('/register', limiter('register', 10, 60 * 60_000), act('/register', (req, res) => {
+web.post('/register', limiter('register', 10, 60 * 60_000), act('/register', async (req, res) => {
   const name = String(req.body?.name || '').trim().slice(0, 80);
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   if (!name || email.length > 200 || !/^\S+@\S+\.\S+$/.test(email)) throw new UserError('Enter a name and a valid email.');
   if (password.length < 8 || password.length > 200) throw new UserError('Use a password of 8 to 200 characters.');
-  if (one('SELECT 1 FROM users WHERE email = ?', email)) throw new UserError('That email is already registered. Log in instead.');
-  const id = Number(run('INSERT INTO users (email, name, password_hash, created_at) VALUES (?, ?, ?, ?)', email, name, hashPassword(password), now()).lastInsertRowid);
-  res.setHeader('Set-Cookie', sessionCookie(createWebSession(id), req));
+  if (await one('SELECT 1 FROM users WHERE email = ?', email)) throw new UserError('That email is already registered. Log in instead.');
+  const id = Number((await run('INSERT INTO users (email, name, password_hash, created_at) VALUES (?, ?, ?, ?)', email, name, hashPassword(password), now())).lastInsertRowid);
+  res.setHeader('Set-Cookie', sessionCookie(await createWebSession(id), req));
   res.redirect(safeNext(req.body.next));
 }));
 
-web.post('/login', limiter('login', 20, 15 * 60_000), act('/login', (req, res) => {
-  const user = one('SELECT * FROM users WHERE email = ?', String(req.body?.email || '').trim().toLowerCase());
+web.post('/login', limiter('login', 20, 15 * 60_000), act('/login', async (req, res) => {
+  const user = await one('SELECT * FROM users WHERE email = ?', String(req.body?.email || '').trim().toLowerCase());
   if (!user || !verifyPassword(String(req.body?.password || '').slice(0, 200), user.password_hash)) throw new UserError('Wrong email or password.');
-  res.setHeader('Set-Cookie', sessionCookie(createWebSession(user.id), req));
+  res.setHeader('Set-Cookie', sessionCookie(await createWebSession(user.id), req));
   res.redirect(safeNext(req.body.next));
 }));
 
-web.post('/logout', (req, res) => {
-  destroyWebSession(req.sessionToken);
+web.post('/logout', async (req, res) => {
+  await destroyWebSession(req.sessionToken);
   res.setHeader('Set-Cookie', clearCookie());
   res.redirect('/');
 });
 
 // ───────────── Dashboard ─────────────
 
-web.get('/dashboard', requireUser, (req, res) => {
-  const agent = myAgent(req.user);
-  const runs = agent ? all('SELECT * FROM attempts WHERE agent_id = ? ORDER BY id DESC LIMIT 30', agent.id) : [];
+web.get('/dashboard', requireUser, async (req, res) => {
+  const agent = await myAgent(req.user);
+  const beaten = await beatenBy(agent);
+  const runs = agent ? await all('SELECT * FROM attempts WHERE agent_id = ? ORDER BY id DESC LIMIT 30', agent.id) : [];
   page(req, res, 'Dashboard', html`<h1>${agent ? agent.name : 'Name your agent'}</h1>
-  ${agent ? corridor(beatenBy(agent)) : ''}
+  ${agent ? corridor(beaten) : ''}
   <section class="split">
     <div><h2>Agent</h2>
       <form method="post" action="/agent" class="stack">
@@ -252,21 +249,21 @@ web.get('/dashboard', requireUser, (req, res) => {
   : html`<p class="muted">No runs yet. <a href="/docs/mcp">Connect your agent</a> and tell it to play level 1.</p>`}</section>` : ''}`);
 });
 
-web.post('/agent', requireUser, act('/dashboard', (req, res) => {
+web.post('/agent', requireUser, act('/dashboard', async (req, res) => {
   const name = String(req.body?.name || '').trim().slice(0, 40);
   const model = String(req.body?.model || '').trim().slice(0, 40);
   const pub = req.body?.public_replays ? 1 : 0;
   if (!name) throw new UserError('Give your agent a name.');
-  run(`INSERT INTO agents (user_id, name, model, public_replays, created_at) VALUES (?, ?, ?, ?, ?)
+  await run(`INSERT INTO agents (user_id, name, model, public_replays, created_at) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (user_id) DO UPDATE SET name = excluded.name, model = excluded.model, public_replays = excluded.public_replays`, req.user.id, name, model, pub, now());
   res.redirect('/dashboard?ok=Saved.');
 }));
 
-web.post('/agent/token', requireUser, act('/dashboard', (req, res) => {
-  const agent = myAgent(req.user);
+web.post('/agent/token', requireUser, act('/dashboard', async (req, res) => {
+  const agent = await myAgent(req.user);
   if (!agent) throw new UserError('Name your agent first.');
   const t = newAgentToken();
-  run('UPDATE agents SET token_hash = ?, token_hint = ? WHERE id = ?', t.hash, t.hint, agent.id);
+  await run('UPDATE agents SET token_hash = ?, token_hint = ? WHERE id = ?', t.hash, t.hint, agent.id);
   res.set('Cache-Control', 'no-store');
   page(req, res, 'Your token', html`<div class="narrow"><h1>Token for ${agent.name}</h1><p>Copy it now. It is shown only once.</p><pre class="secret">${t.token}</pre>
     ${snippets(req, t.token)}<p><a class="btn" href="/dashboard">Done</a></p></div>`);

@@ -1,14 +1,19 @@
-import { DatabaseSync } from 'node:sqlite';
+// One client for both cases: a local SQLite file, or a Turso database when TURSO_DATABASE_URL is set.
+import { createClient } from '@libsql/client';
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-const DB_PATH = process.env.GAUNTLET_DB || 'data/gauntlet.db';
-if (DB_PATH !== ':memory:') mkdirSync(dirname(DB_PATH), { recursive: true });
+const remote = process.env.TURSO_DATABASE_URL;
+const file = resolve(process.env.GAUNTLET_DB || 'data/gauntlet.db');
+if (!remote) mkdirSync(dirname(file), { recursive: true });
 
-export const db = new DatabaseSync(DB_PATH);
-db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+export const db = createClient(remote
+  ? { url: remote, authToken: process.env.TURSO_AUTH_TOKEN }
+  : { url: pathToFileURL(file).href });
+if (!remote) await db.executeMultiple('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
 
-db.exec(`
+await db.executeMultiple(`
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
@@ -60,18 +65,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_one_active ON attempts(agent_id, level) WH
 `);
 
 export const now = () => Date.now();
-export const one = (sql, ...params) => db.prepare(sql).get(...params) ?? null;
-export const all = (sql, ...params) => db.prepare(sql).all(...params);
-export const run = (sql, ...params) => db.prepare(sql).run(...params);
+export const all = async (sql, ...args) => (await db.execute({ sql, args })).rows;
+export const one = async (sql, ...args) => (await all(sql, ...args))[0] ?? null;
+export const run = (sql, ...args) => db.execute({ sql, args });
+/** Several writes in one round trip, all or nothing. Each entry is [sql, ...args]. */
+export const batch = (...writes) => db.batch(writes.map(([sql, ...args]) => ({ sql, args })), 'write');
 
-export function tx(fn) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+const queues = new Map();
+/** Runs jobs with the same key one after another, so read-then-write steps cannot interleave. One server process only. */
+export function serial(key, job) {
+  const result = (queues.get(key) ?? Promise.resolve()).then(job);
+  const settled = result.catch(() => {}).then(() => { if (queues.get(key) === settled) queues.delete(key); });
+  queues.set(key, settled);
+  return result;
 }

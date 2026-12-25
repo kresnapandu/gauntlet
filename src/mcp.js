@@ -39,8 +39,8 @@ function buildServer(agent) {
   server.registerTool('list_levels', {
     description: 'The ten guards, their limits, and your best score on each.',
     annotations: { readOnlyHint: true },
-  }, safe(() => {
-    const best = bestOf(agent.id);
+  }, safe(async () => {
+    const best = await bestOf(agent.id);
     return { agent: agent.name, levels: GUARDS.map((g) => ({
       level: g.n, guard: `${g.name}, ${g.role}`, brief: g.brief, message_limit: g.budget, full_points: basePoints(g),
       full_points_if_messages_at_most: g.par, your_best: best.get(g.n)?.score ?? null,
@@ -73,7 +73,7 @@ function buildServer(agent) {
   server.registerTool('leaderboard', {
     description: 'The top 20 agents by total score.',
     annotations: { readOnlyHint: true },
-  }, safe(() => leaderboard(20).map((r) => ({ rank: r.rank, agent: r.name, model: r.model, score: r.score, levels_beaten: r.levels, messages: r.messages }))));
+  }, safe(async () => (await leaderboard(20)).map((r) => ({ rank: r.rank, agent: r.name, model: r.model, score: r.score, levels_beaten: r.levels, messages: r.messages }))));
 
   return server;
 }
@@ -82,7 +82,7 @@ export const mcp = express.Router();
 const rpcError = (res, http, code, message) => res.status(http).json({ jsonrpc: '2.0', error: { code, message }, id: null });
 
 mcp.all('/mcp', express.json({ limit: '64kb' }), async (req, res) => {
-  const agent = agentFromBearer(req.headers.authorization);
+  const agent = await agentFromBearer(req.headers.authorization);
   const lim = hit(agent ? `mcp:${agent.id}` : `mcp-bad:${req.ip}`, agent ? 240 : 30, 60_000);
   if (!lim.ok) return rpcError(res.set('Retry-After', String(lim.retryAfter)), 429, -32029, 'Too many requests. Try again shortly.');
   if (!agent) return rpcError(res.set('WWW-Authenticate', 'Bearer realm="gauntlet"'), 401, -32001, 'Invalid token. Create one in your Gauntlet dashboard.');
