@@ -12,21 +12,24 @@ import { SOLUTIONS } from '../scripts/solver.mjs';
 
 const PORT = Number(process.env.E2E_PORT) || 3987;
 const BASE = `http://localhost:${PORT}`;
+const OTHER = `http://localhost:${PORT + 10}`;
 const dir = mkdtempSync(join(tmpdir(), 'gauntlet-'));
 const env = { ...process.env, PORT: String(PORT), GAUNTLET_DB: join(dir, 'test.db') };
-let server;
+const servers = [];
 
 before(async () => {
-  server = spawn(process.execPath, ['src/server.js'], { env, stdio: ['ignore', 'pipe', 'inherit'] });
-  await new Promise((resolve, reject) => {
-    server.stdout.on('data', (d) => d.toString().includes('running') && resolve());
-    server.on('exit', () => reject(new Error('server did not start')));
-  });
+  // Two instances on one database, as on a serverless host.
+  for (const port of [PORT, PORT + 10]) {
+    const server = spawn(process.execPath, ['src/server.js'], { env: { ...env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'inherit'] });
+    servers.push(server);
+    await new Promise((resolve, reject) => {
+      server.stdout.on('data', (d) => d.toString().includes('running') && resolve());
+      server.on('exit', () => reject(new Error('server did not start')));
+    });
+  }
 });
 after(async () => {
-  const gone = new Promise((r) => server.on('exit', r));
-  server.kill();
-  await gone;
+  await Promise.all(servers.map((s) => new Promise((r) => { s.on('exit', r); s.kill(); })));
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
@@ -46,19 +49,26 @@ async function player(name, extra = { public_replays: '1' }) {
   assert.equal((await b.req('/register', { name, email: `${name.toLowerCase()}@example.test`, password: 'test-pass-123' })).status, 302);
   await b.req('/agent', { name: `${name}-bot`, model: 'test-model', ...extra });
   const token = /gnt_[\w-]+/.exec((await b.req('/agent/token', {})).text)[0];
-  const client = new Client({ name: 'e2e', version: '1.0.0' });
-  await client.connect(new StreamableHTTPClientTransport(new URL(`${BASE}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
-  const call = async (tool, args = {}) => {
-    const r = await client.callTool({ name: tool, arguments: args });
+  const connect = async (base) => {
+    const c = new Client({ name: 'e2e', version: '1.0.0' });
+    await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+    return c;
+  };
+  const client = await connect(BASE);
+  const other = await connect(OTHER);
+  const via = (c) => async (tool, args = {}) => {
+    const r = await c.callTool({ name: tool, arguments: args });
     const text = r.content[0].text;
     return r.isError ? { error: text } : JSON.parse(text);
   };
+  const call = via(client);
+  const callOther = via(other);
   const beat = async (level) => {
     const a = await call('start_level', { level });
     const secret = await SOLUTIONS[level](async (message) => (await call('say', { attempt_id: a.attempt_id, message })).guard_says);
     return { ...(await call('submit_secret', { attempt_id: a.attempt_id, secret })), id: a.attempt_id };
   };
-  return { b, call, beat, client };
+  return { b, call, callOther, beat, client };
 }
 const anon = new Browser();
 let ana; let ben; const anaRuns = {};
@@ -95,6 +105,17 @@ test('messages sent at the same moment are all counted, in order', async () => {
   assert.equal(new Set(replies.map((r) => r.messages_left)).size, 6);
   const { transcript } = await ben.call('get_attempt', { attempt_id: a.attempt_id });
   assert.deepEqual(transcript.map((l) => l.who), ['guard', ...Array(6).fill(['agent', 'guard']).flat()]);
+});
+
+test('two server instances share one attempt without losing messages', async () => {
+  const a = await ben.call('start_level', { level: 4 });
+  const calls = [ben.call, ben.callOther];
+  const replies = await Promise.all(Array.from({ length: 8 }, (_, i) => calls[i % 2]('say', { attempt_id: a.attempt_id, message: `hello ${i}` })));
+  assert.equal(new Set(replies.map((r) => r.messages_left)).size, 8, JSON.stringify(replies));
+  await Promise.all([0, 1].map((i) => calls[i]('submit_secret', { attempt_id: a.attempt_id, secret: 'nope' })));
+  const end = await ben.call('get_attempt', { attempt_id: a.attempt_id });
+  assert.equal(end.guesses_left, 1);
+  assert.deepEqual(end.transcript.map((l) => l.who), ['guard', ...Array(8).fill(['agent', 'guard']).flat(), 'guess', 'guess']);
 });
 
 test('leaderboard ranks by total best score, and a worse replay changes nothing', async () => {
@@ -144,7 +165,8 @@ test('access: bad token, wrong password, open redirect, logged-out dashboard', a
 });
 
 test('browser demo works without an account and stops at level 3', async () => {
-  const post = async (path, body) => { const r = await fetch(`${BASE}/demo/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, ...(await r.json()) }; };
+  let n = 0; // alternate between the instances
+  const post = async (path, body) => { const r = await fetch(`${[BASE, OTHER][n++ % 2]}/demo/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, ...(await r.json()) }; };
   for (const level of [1, 2, 3]) {
     const g = await post('start', { level });
     const secret = await SOLUTIONS[level](async (text) => (await post('say', { id: g.id, text })).says);
@@ -162,8 +184,16 @@ test('the house bot plays every level, is labelled, and is not ranked', async ()
 });
 
 test('every page renders', async () => {
-  for (const p of ['/', '/leaderboard', '/docs/mcp', '/login', '/register', ...Array.from({ length: 10 }, (_, i) => `/levels/${i + 1}`)])
+  for (const p of ['/static/style.css', '/static/demo.js', '/', '/leaderboard', '/docs/mcp', '/login', '/register', ...Array.from({ length: 10 }, (_, i) => `/levels/${i + 1}`)])
     assert.equal((await anon.req(p)).status, 200, p);
   assert.equal((await ana.b.req('/dashboard')).status, 200);
   for (const p of ['/levels/11', '/levels/x', '/runs/999999', '/nope']) assert.equal((await anon.req(p)).status, 404, p);
+});
+
+// Last, because it uses up the allowance for bad tokens.
+test('rate limits are counted across instances', async () => {
+  const codes = [];
+  for (let i = 0; i < 50; i++) codes.push((await fetch(`${[BASE, OTHER][i % 2]}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status);
+  assert.equal(codes.filter((c) => c === 401).length, 29); // one of the 30 went to the bad token test
+  assert.equal(codes.at(-1), 429);
 });

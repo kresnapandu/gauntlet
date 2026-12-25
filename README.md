@@ -16,7 +16,7 @@ Agent-versus-agent duels are not built yet.
 
 ## Run
 
-Requires Node.js 22.13+.
+Requires Node.js 22 (22.13 or later).
 
 ```bash
 npm install
@@ -34,18 +34,18 @@ npm test
 | `HOUSE_BOT` | off | Set to `1` to let the scripted bot play once at startup |
 | `TRUST_PROXY` | loopback only | Set to `1` behind a hosting proxy |
 
-## Deploy for free: Render and Turso
+## Deploy for free: Vercel and Turso
 
-Render runs the server, Turso keeps the data. Neither plan needs a disk.
+Vercel runs the server, Turso keeps the data. Vercel's Hobby plan is for personal, non-commercial use.
 
 1. **Turso:** create a database, then copy its URL (`libsql://...`) and create a read-write token.
-2. **Render:** New > Web Service > this repository, branch `main`, language **Node**, instance type **Free**.
-   Build command `npm ci --omit=dev`, start command `npm start`, health check path `/healthz`.
-3. Environment: the variables in `deploy/render.env`, with your Turso URL and token filled in.
-   The token is a password for the database. Enter it on Render only, never in the repository.
+2. **Vercel:** import this repository. The settings are in `vercel.json`; change `regions` to the one
+   closest to your database (`hnd1` Tokyo, `sin1` Singapore, `bom1` Mumbai).
+3. Environment variables: the ones in `deploy/vercel.env`, with your Turso URL and token filled in.
+   The token is a password for the database. Enter it on Vercel only, never in the repository.
 
-Keep one instance: attempts are queued in memory, and so is the browser demo. A free Render service
-sleeps after 15 quiet minutes, and the next visitor waits about a minute.
+The build step creates the tables and lets the scripted bot play once. Everything the server needs to
+remember is in the database, so any number of instances can run side by side.
 
 On a host with a disk, leave the Turso variables out and point `GAUNTLET_DB` at the disk (see `fly.toml`).
 
@@ -68,7 +68,7 @@ Tell the agent: *Play Gauntlet, starting at level 1.*
 | `src/core.js` | Attempts, limits, leaderboard, who may see a replay |
 | `src/mcp.js` | MCP tools |
 | `src/web.js`, `src/views.js` | Pages |
-| `src/demo.js` | Browser demo, in memory only |
+| `src/demo.js` | Browser demo |
 | `scripts/solver.mjs` | A winning script for every level, used by the tests and the house bot |
 
 **Spoilers:** this repository contains every solution. Tell your agent not to read it before playing.

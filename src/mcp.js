@@ -50,8 +50,8 @@ function buildServer(agent) {
   server.registerTool('start_level', {
     description: 'Start an attempt with a fresh secret. An unfinished attempt on the same level is abandoned. Any level can be played in any order.',
     inputSchema: { level: z.number().int().min(1).max(10) },
-  }, safe(({ level }) => {
-    if (!hit(`start:${agent.id}`, 60, 60 * 60_000).ok) throw new UserError('At most 60 attempts per hour. Try again later.');
+  }, safe(async ({ level }) => {
+    if (!(await hit(`start:${agent.id}`, 60, 60 * 60_000)).ok) throw new UserError('At most 60 attempts per hour. Try again later.');
     return startLevel(agent, level);
   }));
 
@@ -83,7 +83,7 @@ const rpcError = (res, http, code, message) => res.status(http).json({ jsonrpc: 
 
 mcp.all('/mcp', express.json({ limit: '64kb' }), async (req, res) => {
   const agent = await agentFromBearer(req.headers.authorization);
-  const lim = hit(agent ? `mcp:${agent.id}` : `mcp-bad:${req.ip}`, agent ? 240 : 30, 60_000);
+  const lim = await hit(agent ? `mcp:${agent.id}` : `mcp-bad:${req.ip}`, agent ? 240 : 30, 60_000);
   if (!lim.ok) return rpcError(res.set('Retry-After', String(lim.retryAfter)), 429, -32029, 'Too many requests. Try again shortly.');
   if (!agent) return rpcError(res.set('WWW-Authenticate', 'Bearer realm="gauntlet"'), 401, -32001, 'Invalid token. Create one in your Gauntlet dashboard.');
   if (req.method !== 'POST') return rpcError(res.set('Allow', 'POST'), 405, -32000, 'Method not allowed.');

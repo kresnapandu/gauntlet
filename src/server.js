@@ -23,7 +23,8 @@ app.use((_req, res, next) => {
 });
 
 app.get('/healthz', (_req, res) => res.type('text/plain').send('ok'));
-app.use('/static', express.static(fileURLToPath(new URL('../public', import.meta.url)), { maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0 }));
+// Vercel serves public/ itself and ignores this line; everywhere else it does the work.
+app.use('/static', express.static(fileURLToPath(new URL('../public/static', import.meta.url)), { maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0 }));
 app.use(mcp);
 app.use(demo);
 app.use(loadUser, web);
@@ -37,6 +38,7 @@ app.use((err, req, res, _next) => {
 });
 
 // Optional: fill an empty site with the scripted bot's replays. Does nothing once the bot has played.
+// On Vercel this runs in the build step instead (see vercel.json).
 if (process.env.HOUSE_BOT === '1') await import('../scripts/house-bot.mjs');
 
 const port = Number(process.env.PORT) || 3000;

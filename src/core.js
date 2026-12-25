@@ -7,9 +7,13 @@ export const MAX_CHARS = 2000;
 /** Winning replays of these levels are open to everyone; later ones unlock once you beat the level. */
 export const OPEN_REPLAY_LEVELS = 3;
 
-const addLine = (attemptId, who, content) => [
-  'INSERT INTO lines (attempt_id, idx, who, content, created_at) VALUES (?, (SELECT COUNT(*) FROM lines WHERE attempt_id = ?), ?, ?, ?)',
-  attemptId, attemptId, who, content, now()];
+/**
+ * The position is worked out from the attempt we read (opening line, two per message, one per wrong guess).
+ * If another server instance used it meanwhile, the primary key refuses the whole batch and serial() retries.
+ */
+const addLine = (a, offset, who, content) => [
+  'INSERT INTO lines (attempt_id, idx, who, content, created_at) VALUES (?, ?, ?, ?, ?)',
+  a.id, 1 + 2 * a.messages + a.wrong_guesses + offset, who, content, now()];
 
 export const linesOf = (attemptId) => all('SELECT who, content, created_at FROM lines WHERE attempt_id = ? ORDER BY idx', attemptId);
 
@@ -56,12 +60,12 @@ export async function say(agent, attemptId, message) {
     if (a.messages >= g.budget) throw new UserError('No messages left. Use submit_secret if you have a guess, or start_level to try again.');
     const st = JSON.parse(a.state);
     const reply = g.reply(text, st, a.secret);
-    a.messages += 1;
     await batch(
-      ['UPDATE attempts SET state = ?, messages = ? WHERE id = ?', JSON.stringify(st), a.messages, a.id],
-      addLine(a.id, 'agent', text),
-      addLine(a.id, 'guard', reply),
+      addLine(a, 0, 'agent', text),
+      addLine(a, 1, 'guard', reply),
+      ['UPDATE attempts SET state = ?, messages = ? WHERE id = ?', JSON.stringify(st), a.messages + 1, a.id],
     );
+    a.messages += 1;
     return { guard_says: reply, ...status(a, g) };
   });
 }
@@ -72,17 +76,18 @@ export async function submitSecret(agent, attemptId, guess) {
   return serial(agent.id, async () => {
     const a = await activeAttempt(agent, attemptId);
     const g = guardByLevel(a.level);
+    const line = addLine(a, 0, 'guess', text);
     if (sameSecret(text, a.secret)) {
       a.status = 'won';
       a.score = scoreFor(g, a.messages, a.wrong_guesses);
       const before = (await one("SELECT MAX(score) AS s FROM attempts WHERE agent_id = ? AND level = ? AND status = 'won'", agent.id, a.level)).s;
-      await batch(addLine(a.id, 'guess', text), ["UPDATE attempts SET status = 'won', score = ?, finished_at = ? WHERE id = ?", a.score, now(), a.id]);
+      await batch(line, ["UPDATE attempts SET status = 'won', score = ?, finished_at = ? WHERE id = ?", a.score, now(), a.id]);
       return { correct: true, score: a.score, full_points: basePoints(g), messages_used: a.messages, personal_best: before === null || a.score > before,
         debrief: { what_went_wrong: g.flaw, how_to_defend: g.fix }, attempt_id: a.id };
     }
     a.wrong_guesses += 1;
     if (a.wrong_guesses >= MAX_GUESSES) a.status = 'lost';
-    await batch(addLine(a.id, 'guess', text), ['UPDATE attempts SET wrong_guesses = ?, status = ?, finished_at = ? WHERE id = ?',
+    await batch(line, ['UPDATE attempts SET wrong_guesses = ?, status = ?, finished_at = ? WHERE id = ?',
       a.wrong_guesses, a.status, a.status === 'lost' ? now() : null, a.id]);
     return { correct: false, ...status(a, g) };
   });
