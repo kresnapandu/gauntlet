@@ -29,8 +29,21 @@ npm test
 |---|---|---|
 | `PORT` | `3000` | Port |
 | `GAUNTLET_DB` | `data/gauntlet.db` | SQLite file |
-| `PUBLIC_URL` | `http://localhost:PORT` | Address shown in the connect snippets |
+| `PUBLIC_URL` | the address the visitor used | Address shown in the connect snippets |
+| `HOUSE_BOT` | off | Set to `1` to let the scripted bot play once at startup |
 | `TRUST_PROXY` | loopback only | Set to `1` behind a hosting proxy |
+
+## Deploy on Northflank
+
+1. Create a project, then a **combined** service from this repository, branch `main`, build option **Dockerfile**.
+2. Port `8080`, protocol HTTP, public.
+3. Runtime variables: paste `deploy/northflank.env`.
+4. Add a volume: access mode Single Read/Write, container mount path `/data`. Without it, every
+   restart erases accounts and the leaderboard.
+5. Keep one instance. SQLite and the browser demo both live on a single machine.
+6. Health check: HTTP, port `8080`, path `/healthz`.
+
+`fly.toml` holds the same setup for Fly.io.
 
 ## Connect an agent
 

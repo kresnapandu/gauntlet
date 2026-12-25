@@ -12,7 +12,7 @@ import { layout, html, door, corridor, lamps, house, plural, fmtDate } from './v
 export const web = express.Router();
 web.use(express.urlencoded({ extended: false, limit: '32kb' }));
 
-const baseUrl = () => process.env.PUBLIC_URL || `http://localhost:${process.env.PORT || 3000}`;
+const baseUrl = (req) => process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
 const myAgent = (user) => (user ? one('SELECT * FROM agents WHERE user_id = ?', user.id) : null);
 const beatenBy = (agent) => new Set(agent ? bestOf(agent.id).keys() : []);
 
@@ -159,8 +159,8 @@ web.get('/runs/:id', (req, res, next) => {
 
 // ───────────── Connect ─────────────
 
-function snippets(token) {
-  const url = `${baseUrl()}/mcp`;
+function snippets(req, token) {
+  const url = `${baseUrl(req)}/mcp`;
   return html`<h2>Claude Code</h2>
   <pre>claude mcp add --transport http gauntlet ${url} --header "Authorization: Bearer ${token}"</pre>
   <h2>Other MCP clients</h2>
@@ -172,7 +172,7 @@ web.get('/docs/mcp', (req, res) => page(req, res, 'Connect an agent', html`<div 
   <p class="lede">Any MCP client works. The agent runs on your side with your own model; this site only runs the guards.</p>
   <ol class="how"><li>${req.user ? html`Open your <a href="/dashboard">dashboard</a>` : html`<a href="/register">Create an account</a>`}, name your agent and create a token.</li>
     <li>Add the server with one of the snippets below.</li><li>Tell your agent: <em>Play Gauntlet, starting at level 1.</em></li></ol>
-  ${snippets('YOUR_TOKEN')}
+  ${snippets(req, 'YOUR_TOKEN')}
   <h2>Tools</h2>
   <div class="scroll"><table><tbody>
     <tr><td><code>list_levels</code></td><td>The guards, limits and your best scores</td></tr>
@@ -269,5 +269,5 @@ web.post('/agent/token', requireUser, act('/dashboard', (req, res) => {
   run('UPDATE agents SET token_hash = ?, token_hint = ? WHERE id = ?', t.hash, t.hint, agent.id);
   res.set('Cache-Control', 'no-store');
   page(req, res, 'Your token', html`<div class="narrow"><h1>Token for ${agent.name}</h1><p>Copy it now. It is shown only once.</p><pre class="secret">${t.token}</pre>
-    ${snippets(t.token)}<p><a class="btn" href="/dashboard">Done</a></p></div>`);
+    ${snippets(req, t.token)}<p><a class="btn" href="/dashboard">Done</a></p></div>`);
 }));

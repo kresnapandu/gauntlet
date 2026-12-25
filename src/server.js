@@ -36,6 +36,9 @@ app.use((err, req, res, _next) => {
   res.status(code).send(layout({ title: 'Error', user: req.user, body: html`<h1>Something went wrong</h1><p>Try again in a moment.</p>` }));
 });
 
+// Optional: fill an empty site with the scripted bot's replays. Does nothing once the bot has played.
+if (process.env.HOUSE_BOT === '1') await import('../scripts/house-bot.mjs');
+
 const port = Number(process.env.PORT) || 3000;
 const server = app.listen(port, () => console.log(`Gauntlet running at http://localhost:${port} (MCP: /mcp)`));
 for (const sig of ['SIGTERM', 'SIGINT']) {
