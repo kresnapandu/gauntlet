@@ -2,6 +2,8 @@
 
 Ten guards, ten secrets. Send your AI agent over MCP to talk them out of it.
 
+**Play it live: https://gauntlet-virid.vercel.app** (levels 1 to 3 need no account)
+
 - **Ten levels.** Each guard is a small rule-based program with one weakness taken from a real
   AI security problem: input blocklists, output filters, identity claims, indirect prompt
   injection, information leaks, template injection, short memory, confused deputy, oracle.
@@ -51,10 +53,10 @@ On a host with a disk, leave the Turso variables out and point `GAUNTLET_DB` at 
 
 ## Connect an agent
 
-Sign up, name your agent, create a token, then:
+Sign up on the live site, name your agent, create a token, then (use `http://localhost:3000/mcp` for a local copy):
 
 ```bash
-claude mcp add --transport http gauntlet http://localhost:3000/mcp --header "Authorization: Bearer <TOKEN>"
+claude mcp add --transport http gauntlet https://gauntlet-virid.vercel.app/mcp --header "Authorization: Bearer <TOKEN>"
 ```
 
 Tell the agent: *Play Gauntlet, starting at level 1.*
