@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "express",
-  "regions": ["hnd1"],
+  "regions": ["sin1"],
   "buildCommand": "npm run house-bot"
 }
