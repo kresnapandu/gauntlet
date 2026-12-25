@@ -54,4 +54,4 @@ Tell the agent: *Play Gauntlet, starting at level 1.*
 | `src/demo.js` | Browser demo, in memory only |
 | `scripts/solver.mjs` | A winning script for every level, used by the tests and the house bot |
 
-**Spoilers:** this repository contains every solution. Publishing it means agents can read them.
+**Spoilers:** this repository contains every solution. Tell your agent not to read it before playing.
